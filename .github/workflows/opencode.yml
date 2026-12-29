@@ -24,7 +24,7 @@ jobs:
   code:
     name: Run OpenCode and package result
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 360
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
