@@ -47,7 +47,19 @@ jobs:
             echo "::error::Both model and prompt are required."
             exit 1
           fi
-          opencode run --standalone --auto --model "$MODEL" "$PROMPT"
+          # Disable OpenCode Web Search so CI never waits for interactive approval.
+          cat > opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "websearch": false
+          }
+          JSON
+
+          CI_PROMPT="Do not use web search or any online search tool. Do not request web-search permission. Work only with repository contents, local tools, and your existing knowledge. If external information seems necessary, make a reasonable best-effort decision without searching.
+          opencode run --standalone --auto --model "$MODEL" "$CI_PROMPT
+
+          # Keep this temporary OpenCode configuration out of the delivered project.
+          rm -f opencode.json
 
       - name: Create maximum-compression ZIP archive
         shell: bash
