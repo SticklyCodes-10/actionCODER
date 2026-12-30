@@ -98,11 +98,6 @@ jobs:
             set -e
             echo "::endgroup::"
 
-            if [[ "$OPENCODE_STATUS" -eq 0 ]]; then
-              echo "OpenCode completed successfully on attempt $ATTEMPT."
-              break
-            fi
-
             if grep -Eiq 'Free usage limit reached|free usage limit|usage limit reached' "$LOG"; then
               echo "::warning::OpenCode free usage limit reached. Saving the current project and retrying in 5 minutes with the same model."
 
@@ -134,6 +129,11 @@ jobs:
               sleep 300
               ATTEMPT=$((ATTEMPT + 1))
               continue
+            fi
+
+            if [[ "$OPENCODE_STATUS" -eq 0 ]]; then
+              echo "OpenCode completed successfully on attempt $ATTEMPT."
+              break
             fi
 
             echo "::error::OpenCode exited with status $OPENCODE_STATUS for a reason other than the recognized free-usage-limit message. Not retrying automatically."
