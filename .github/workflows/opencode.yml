@@ -51,12 +51,20 @@ jobs:
           cat > opencode.json <<'JSON'
           {
             "$schema": "https://opencode.ai/config.json",
-            "websearch": false
+            "websearch": {
+              "provider": "random"
+            },
+            "permissions": [
+              {
+                "action": "websearch",
+                "resource": "*",
+                "effect": "allow"
+              }
+            ]
           }
           JSON
 
-          CI_PROMPT="Do not use web search or any online search tool. Do not request web-search permission. Work only with repository contents, local tools, and your existing knowledge. If external information seems necessary, make a reasonable best-effort decision without searching.\n\n${PROMPT}"
-          opencode run --standalone --auto --model "$MODEL" "$CI_PROMPT"
+          opencode run --standalone --auto --model "$MODEL" "$PROMPT"
 
           # Keep this temporary OpenCode configuration out of the delivered project.
           rm -f opencode.json
