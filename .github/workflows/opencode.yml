@@ -47,7 +47,7 @@ jobs:
             echo "::error::Both model and prompt are required."
             exit 1
           fi
-          # Disable OpenCode Web Search so CI never waits for interactive approval.
+          # Configure automatic provider selection and allow Web Search without interactive approval.
           cat > opencode.json <<'JSON'
           {
             "$schema": "https://opencode.ai/config.json",
