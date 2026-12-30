@@ -37,16 +37,19 @@ jobs:
       - name: Install OpenCode CLI
         run: npm install --global @opencode/cli
 
-      - name: Run OpenCode on the requested task
+      - name: Run OpenCode with automatic quota recovery
         env:
           MODEL: ${{ inputs.model }}
           PROMPT: ${{ inputs.prompt }}
         shell: bash
         run: |
+          set -Eeuo pipefail
+
           if [[ -z "$MODEL" || -z "$PROMPT" ]]; then
             echo "::error::Both model and prompt are required."
             exit 1
           fi
+
           # Configure automatic provider selection and allow Web Search without interactive approval.
           cat > opencode.json <<'JSON'
           {
@@ -64,10 +67,82 @@ jobs:
           }
           JSON
 
-          opencode run --standalone --auto --model "$MODEL" "$PROMPT"
+          ATTEMPT=1
+          LOG="$RUNNER_TEMP/opencode-attempt-$ATTEMPT.log"
 
-          # Keep this temporary OpenCode configuration out of the delivered project.
-          rm -f opencode.json
+          cleanup() {
+            rm -f opencode.json OPENCODE_CONTINUATION.md
+          }
+          trap cleanup EXIT
+
+          while true; do
+            LOG="$RUNNER_TEMP/opencode-attempt-$ATTEMPT.log"
+            echo "::group::OpenCode attempt $ATTEMPT"
+
+            if [[ "$ATTEMPT" -eq 1 ]]; then
+              RUN_PROMPT="$PROMPT"
+            else
+              RUN_PROMPT="$(cat <<EOF
+          $PROMPT
+
+          This is a continuation after the previous OpenCode session stopped because its free usage limit was reached. This is a NEW chat, but the project files in the current workspace contain the work already completed. Read OPENCODE_CONTINUATION.md first, inspect the current files and git status, preserve completed work, and continue the original task from the existing project. Do not restart from scratch or overwrite working features. Run relevant checks before finishing.
+
+          (CONTINUE)
+          EOF
+          )"
+            fi
+
+            set +e
+            opencode run --standalone --auto --model "$MODEL" "$RUN_PROMPT" 2>&1 | tee "$LOG"
+            OPENCODE_STATUS=${PIPESTATUS[0]}
+            set -e
+            echo "::endgroup::"
+
+            if [[ "$OPENCODE_STATUS" -eq 0 ]]; then
+              echo "OpenCode completed successfully on attempt $ATTEMPT."
+              break
+            fi
+
+            if grep -Eiq 'Free usage limit reached|free usage limit|usage limit reached' "$LOG"; then
+              echo "::warning::OpenCode free usage limit reached. Saving the current project and retrying in 5 minutes with the same model."
+
+              cat > OPENCODE_CONTINUATION.md <<EOF
+          # OpenCode continuation checkpoint
+
+          The previous OpenCode process stopped because the provider reported a free usage limit.
+
+          ## Original task
+          $PROMPT
+
+          ## Recovery instructions
+          This is a fresh OpenCode chat using the same model. The existing project files are the checkpoint. Inspect the repository and git status, identify what is already complete and what remains, preserve working changes, and continue the original task. Do not start over.
+
+          Attempt stopped: $ATTEMPT
+          Model: $MODEL
+          EOF
+
+              # Create a local-only Git checkpoint. It is not pushed to GitHub.
+              git add -A
+              git reset --quiet -- opencode.json OPENCODE_CONTINUATION.md || true
+              if ! git diff --cached --quiet; then
+                git -c user.name="github-actions[bot]" \
+                    -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                    commit -m "Checkpoint OpenCode work (attempt $ATTEMPT)"
+              fi
+
+              echo "Project checkpoint saved locally. Waiting 5 minutes before starting a fresh OpenCode chat..."
+              sleep 300
+              ATTEMPT=$((ATTEMPT + 1))
+              continue
+            fi
+
+            echo "::error::OpenCode exited with status $OPENCODE_STATUS for a reason other than the recognized free-usage-limit message. Not retrying automatically."
+            exit "$OPENCODE_STATUS"
+          done
+
+          # Keep temporary recovery/configuration files out of the delivered project.
+          cleanup
+          trap - EXIT
 
       - name: Create maximum-compression ZIP archive
         shell: bash
